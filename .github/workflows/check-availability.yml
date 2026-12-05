@@ -1,0 +1,72 @@
+name: Check Marina di Venezia Availability
+
+on:
+  schedule:
+    # Ogni 10 minuti H24 (su repository pubblico i minuti GitHub Actions sono illimitati)
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Esegui solo controllo senza inviare messaggi né salvare stato"
+        required: false
+        default: false
+        type: boolean
+      test_telegram:
+        description: "Invia solo un messaggio di test su Telegram"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marina-availability-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Restore monitor state
+        uses: actions/cache/restore@v4
+        with:
+          path: .state
+          key: marina-state-${{ github.run_id }}
+          restore-keys: |
+            marina-state-
+
+      - name: Run availability check
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          mkdir -p .state
+          if [ "${{ inputs.test_telegram }}" = "true" ]; then
+            python main.py --test-telegram
+          elif [ "${{ inputs.dry_run }}" = "true" ]; then
+            python main.py --config config.yaml --state .state/state.json --dry-run
+          else
+            python main.py --config config.yaml --state .state/state.json
+          fi
+
+      - name: Save monitor state
+        if: always() && inputs.dry_run != true && inputs.test_telegram != true
+        uses: actions/cache/save@v4
+        with:
+          path: .state
+          key: marina-state-${{ github.run_id }}
