@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import time
 from typing import Any
 import uuid
@@ -32,6 +32,7 @@ class BookingContext:
     subproperty_name: str
     adult_guest_type_id: int
     room_names: dict[int, str]
+    room_type_names: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -149,6 +150,11 @@ class ScidooClient:
             if isinstance(room, dict) and room.get("id") is not None and room.get("name"):
                 room_names[int(room["id"])] = str(room["name"]).strip()
 
+        room_type_names: dict[int, str] = {}
+        for rt in prop_payload.get("roomTypes") or []:
+            if isinstance(rt, dict) and rt.get("id") is not None and rt.get("name"):
+                room_type_names[int(rt["id"])] = str(rt["name"]).strip()
+
         return BookingContext(
             host=host,
             shop_id=shop_id,
@@ -156,6 +162,7 @@ class ScidooClient:
             subproperty_name=subproperty_name,
             adult_guest_type_id=adult_guest_type_id,
             room_names=room_names,
+            room_type_names=room_type_names,
         )
 
     def search_period(
@@ -186,6 +193,7 @@ class ScidooClient:
             payload=payload,
             period=period,
             room_names=ctx.room_names,
+            room_type_names=ctx.room_type_names,
             categories_filter=categories_filter,
         )
 
@@ -219,6 +227,7 @@ def parse_search_results(
     payload: Any,
     period: PeriodConfig,
     room_names: dict[int, str] | None = None,
+    room_type_names: dict[int, str] | None = None,
     categories_filter: tuple[str, ...] = (),
 ) -> list[CategoryAvailability]:
     """Parse the /be/search JSON array into CategoryAvailability entries."""
@@ -227,15 +236,21 @@ def parse_search_results(
 
     normalized_filter = {name.strip().casefold() for name in categories_filter if name.strip()}
     room_names = room_names or {}
+    room_type_names = room_type_names or {}
     results: list[CategoryAvailability] = []
     matched_filter_names: set[str] = set()
+    seen_category_names: list[str] = []
 
     for item in payload:
         if not isinstance(item, dict):
             continue
-        category_name = str(item.get("roomTypeDescription") or "").strip()
+        room_type_id = int(item.get("roomTypeId") or 0)
+        category_name = str(
+            item.get("roomTypeDescription") or room_type_names.get(room_type_id) or ""
+        ).strip()
         if not category_name:
             continue
+        seen_category_names.append(category_name)
 
         if normalized_filter:
             if category_name.casefold() not in normalized_filter:
@@ -286,14 +301,9 @@ def parse_search_results(
 
     if normalized_filter and len(matched_filter_names) != len(normalized_filter):
         missing = sorted(normalized_filter - matched_filter_names)
-        available_names = sorted(
-            str(item.get("roomTypeDescription", "")).strip()
-            for item in payload
-            if isinstance(item, dict) and item.get("roomTypeDescription")
-        )
         raise ScidooClientError(
             f"Categorie configurate non trovate nella risposta /be/search: {missing}. "
-            f"Categorie presenti: {available_names}"
+            f"Categorie presenti: {sorted(seen_category_names)}"
         )
 
     return results

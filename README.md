@@ -7,7 +7,7 @@ Gira **24/7 nel cloud gratuitamente** tramite **GitHub Actions** su repository *
 ## Caratteristiche
 
 - Interroga direttamente le API Scidoo di `booking.marinadivenezia.it` (ricerca standard con `2 Adulti` sotto `Piazzole`).
-- Monitora una lista configurabile di periodi (`checkin` / `checkout`) con **tolleranza indipendente sui giorni di arrivo e partenza** e **categorie specifiche** in [`config.yaml`](config.yaml):
+- Monitora una lista configurabile di **finestre generiche** (`window_start` / `window_end` con durata minima `min_nights`) oppure periodi (`checkin` / `checkout`) con tolleranza su arrivo e partenza, filtrando per **categorie specifiche** in [`config.yaml`](config.yaml):
   - `Piazzola ADRIA`
   - `Piazzola ALBA`
   - `Piazzola ALMAR`
@@ -30,7 +30,7 @@ Gira **24/7 nel cloud gratuitamente** tramite **GitHub Actions** su repository *
    - scrivi un messaggio qualsiasi al tuo bot (es. `ciao`), poi apri nel browser `https://api.telegram.org/bot<IL_TUO_TOKEN>/getUpdates` e copia il valore numerico di `"chat":{"id": ...}` (oppure usa `@userinfobot`).
 
 ### 2. Modifica `config.yaml`
-In [`config.yaml`](config.yaml) trovi già configurato il periodo **9–19 agosto 2027** con tolleranza **±2 giorni** su arrivo (`7–11 agosto`) e partenza (`17–21 agosto`) per `Piazzola ALMAR`, `Piazzola SUPER` e `Piazzola ADRIA`:
+In [`config.yaml`](config.yaml) trovi già configurata la ricerca nella finestra **9–21 agosto 2027** per qualsiasi soggiorno di **almeno 8 notti** (15 combinazioni possibili) su `Piazzola ALMAR`, `Piazzola SUPER` e `Piazzola ADRIA`:
 
 ```yaml
 categories:
@@ -39,16 +39,14 @@ categories:
   - "Piazzola ADRIA"
 
 periods:
-  - name: "Agosto 2027 (9-19 ±2g)"
-    checkin: "2027-08-09"
-    checkout: "2027-08-19"
-    checkin_tolerance_days: 2
-    checkout_tolerance_days: 2
-    # min_nights: 8
+  - name: "Agosto 2027 (9-21, min 8 notti)"
+    window_start: "2027-08-09"
+    window_end: "2027-08-21"
+    min_nights: 8
     # max_nights: 12
 ```
 
-*(Lasciando `categories: []` vengono monitorate tutte le categorie sotto Piazzole; impostando i tolerance days a `0` controlla solo la data esatta.)*
+In alternativa puoi anche usare un periodo puntuale con `checkin` / `checkout` (ed eventuali `checkin_tolerance_days` / `checkout_tolerance_days`). *(Lasciando `categories: []` vengono monitorate tutte le categorie sotto Piazzole.)*
 
 ### 3. Pubblica su un repository pubblico GitHub
 1. Crea un nuovo repository **pubblico** su GitHub (es. `marina-venezia-notifier`).

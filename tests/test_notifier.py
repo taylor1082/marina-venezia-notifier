@@ -113,6 +113,43 @@ notifications:
         p_dup = PeriodConfig(name="Exact", checkin="2027-08-09", checkout="2027-08-19")
         self.assertEqual(len(expand_periods((p1, p_dup))), 5)
 
+    def test_window_expansion_min_nights_and_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.yaml"
+            cfg_path.write_text(
+                """
+categories:
+  - Piazzola ALMAR
+periods:
+  - name: Agosto finestra
+    window_start: "2027-08-09"
+    window_end: "2027-08-21"
+    min_nights: 8
+""",
+                encoding="utf-8",
+            )
+            cfg = load_config(cfg_path)
+            expanded = expand_periods(cfg.periods)
+            # Between 9 and 21 Aug with >= 8 nights: 5 + 4 + 3 + 2 + 1 = 15 combinations
+            self.assertEqual(len(expanded), 15)
+            # Sorted longest stay first (12 nights: 09..21)
+            self.assertEqual((expanded[0].checkin, expanded[0].checkout), ("2027-08-09", "2027-08-21"))
+            self.assertTrue(all(p.nights >= 8 for p in expanded))
+
+            # Reject mixing window and tolerance fields
+            bad_path = Path(tmp) / "bad.yaml"
+            bad_path.write_text(
+                """
+periods:
+  - window_start: "2027-08-09"
+    window_end: "2027-08-21"
+    checkin: "2027-08-10"
+""",
+                encoding="utf-8",
+            )
+            with self.assertRaises(ConfigError):
+                load_config(bad_path)
+
     def test_rejects_checkout_before_checkin(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.yaml"
@@ -161,6 +198,29 @@ class ScidooParserTests(unittest.TestCase):
                 period=period,
                 categories_filter=("Piazzola INESISTENTE",),
             )
+
+    def test_resolves_category_name_from_property_when_description_omitted(self) -> None:
+        period = PeriodConfig(name="Agosto", checkin="2027-08-09", checkout="2027-08-21")
+        slim_payload = [
+            {
+                "roomTypeId": 22560,
+                "isBookable": True,
+                "isAvailable": False,
+                "unavailableReason": "full",
+                "roomsAvailable": 0,
+                "roomsIds": [],
+                "room_rates": [],
+            }
+        ]
+        results = parse_search_results(
+            slim_payload,
+            period=period,
+            room_type_names={22560: "Piazzola ALMAR"},
+            categories_filter=("Piazzola ALMAR",),
+        )
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].category_name, "Piazzola ALMAR")
+        self.assertFalse(results[0].available)
 
 
 class StateAndRunnerTests(unittest.TestCase):
