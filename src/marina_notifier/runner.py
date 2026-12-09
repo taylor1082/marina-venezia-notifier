@@ -93,7 +93,12 @@ def run_check(
         observations=all_observations,
         notifications=config.notifications,
     )
-    messages = format_grouped_transition_messages(events, config.booking_host, config.adults)
+    messages = format_grouped_transition_messages(
+        events,
+        config.booking_host,
+        config.adults,
+        subproperty_id=ctx.subproperty_id,
+    )
 
     if dry_run:
         print(f"[DRY-RUN] Combinazioni controllate: {len(concrete_periods)} | Transizioni rilevate: {len(events)} | Messaggi: {len(messages)}")

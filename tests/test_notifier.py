@@ -313,7 +313,10 @@ notifications:
             adults=2,
         )
         self.assertIn("Piazzola ALMAR", single_msg)
-        self.assertIn("https://booking.marinadivenezia.it/?checkin=2027-08-09&amp;checkout=2027-08-19", single_msg)
+        self.assertIn(
+            "https://booking.marinadivenezia.it/?lang=it&amp;subproperty-id=1970&amp;checkin=2027-08-09&amp;checkout=2027-08-19",
+            single_msg,
+        )
         self.assertIn("4101", single_msg)
 
         grouped = format_grouped_transition_messages(

@@ -64,16 +64,28 @@ class TelegramNotifier:
             raise TelegramError(f"Errore Telegram HTTP {response.status_code}: {response.text[:300]}")
 
 
-def build_booking_url(host: str, checkin: str, checkout: str) -> str:
-    """Return a deep link that pre-fills dates on booking.marinadivenezia.it."""
-    return f"https://{host}/?checkin={checkin}&checkout={checkout}"
+def build_booking_url(
+    host: str,
+    checkin: str,
+    checkout: str,
+    subproperty_id: int | None = 1970,
+) -> str:
+    """Return a deep link that pre-fills section and dates on booking.marinadivenezia.it."""
+    if subproperty_id is not None:
+        return f"https://{host}/?lang=it&subproperty-id={subproperty_id}&checkin={checkin}&checkout={checkout}"
+    return f"https://{host}/?lang=it&checkin={checkin}&checkout={checkout}"
 
 
 def _format_eur(amount: float) -> str:
     return f"{amount:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
-def format_transition_message(event: TransitionEvent, host: str, adults: int) -> str:
+def format_transition_message(
+    event: TransitionEvent,
+    host: str,
+    adults: int,
+    subproperty_id: int | None = 1970,
+) -> str:
     """Format an Italian Telegram HTML message for a single availability state change."""
     item: CategoryAvailability = event.availability
     cat = html.escape(item.category_name)
@@ -93,7 +105,7 @@ def format_transition_message(event: TransitionEvent, host: str, adults: int) ->
             lines.append(f"📍 <b>Piazzole:</b> {preview}{suffix}")
         if item.min_price is not None:
             lines.append(f"💶 <b>Da:</b> € {_format_eur(item.min_price)} ({adults} adulti)")
-        url = build_booking_url(host, item.period.checkin, item.period.checkout)
+        url = build_booking_url(host, item.period.checkin, item.period.checkout, subproperty_id=subproperty_id)
         lines.append(f'🔗 <a href="{html.escape(url, quote=True)}">Verifica e prenota ora</a>')
         return "\n".join(lines)
 
@@ -110,6 +122,7 @@ def format_grouped_transition_messages(
     events: list[TransitionEvent],
     host: str,
     adults: int,
+    subproperty_id: int | None = 1970,
 ) -> list[str]:
     """Group multiple date-tolerance transitions per (period_name, category, kind) to prevent spam."""
     if not events:
@@ -123,7 +136,9 @@ def format_grouped_transition_messages(
     messages: list[str] = []
     for (period_name, category_name, kind), group_events in grouped.items():
         if len(group_events) == 1:
-            messages.append(format_transition_message(group_events[0], host, adults))
+            messages.append(
+                format_transition_message(group_events[0], host, adults, subproperty_id=subproperty_id)
+            )
             continue
 
         cat_esc = html.escape(category_name)
@@ -140,7 +155,12 @@ def format_grouped_transition_messages(
             row_lines = []
             for ev in group_events:
                 item = ev.availability
-                url = html.escape(build_booking_url(host, item.period.checkin, item.period.checkout), quote=True)
+                url = html.escape(
+                    build_booking_url(
+                        host, item.period.checkin, item.period.checkout, subproperty_id=subproperty_id
+                    ),
+                    quote=True,
+                )
                 price_part = f" | da € {_format_eur(item.min_price)}" if item.min_price is not None else ""
                 pitches_part = ""
                 if item.pitch_numbers:
