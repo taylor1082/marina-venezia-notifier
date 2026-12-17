@@ -12,6 +12,7 @@ import requests
 from .config import PeriodConfig
 
 SCIDOO_API_BASE = "https://api.scidoo.com/be"
+DEFAULT_APP_VERSION = "1.0.2"
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -33,6 +34,8 @@ class BookingContext:
     adult_guest_type_id: int
     room_names: dict[int, str]
     room_type_names: dict[int, str] = field(default_factory=dict)
+    subproperty_room_types: dict[str, tuple[int, str]] = field(default_factory=dict)
+    sector_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -59,11 +62,13 @@ class ScidooClient:
         timeout_seconds: float = 20.0,
         max_retries: int = 3,
         retry_backoff_seconds: float = 2.0,
+        app_version: str = DEFAULT_APP_VERSION,
     ) -> None:
         self._session = session or requests.Session()
         self._timeout = timeout_seconds
         self._max_retries = max_retries
         self._retry_backoff = retry_backoff_seconds
+        self._app_version = app_version.strip() or DEFAULT_APP_VERSION
         self._search_session_id = str(uuid.uuid4())
 
     def _get_json(
@@ -77,6 +82,7 @@ class ScidooClient:
             "accept": "application/json, text/plain, */*",
             "language": "it",
             "user-agent": DEFAULT_USER_AGENT,
+            "x-appversion": self._app_version,
         }
         if extra_headers:
             headers.update(extra_headers)
@@ -104,6 +110,11 @@ class ScidooClient:
 
             if response.status_code != 200:
                 snippet = response.text[:300].strip()
+                if response.status_code == 422 and "client_obsolete" in snippet:
+                    raise ScidooClientError(
+                        f"HTTP 422 su {url} (client_obsolete: aggiorna 'app_version' in config.yaml, "
+                        f"valore attuale '{self._app_version}'): {snippet}"
+                    )
                 raise ScidooClientError(f"HTTP {response.status_code} su {url}: {snippet}")
 
             try:
@@ -151,9 +162,16 @@ class ScidooClient:
                 room_names[int(room["id"])] = str(room["name"]).strip()
 
         room_type_names: dict[int, str] = {}
+        subproperty_room_types: dict[str, tuple[int, str]] = {}
         for rt in prop_payload.get("roomTypes") or []:
             if isinstance(rt, dict) and rt.get("id") is not None and rt.get("name"):
-                room_type_names[int(rt["id"])] = str(rt["name"]).strip()
+                rt_id = int(rt["id"])
+                rt_name = str(rt["name"]).strip()
+                room_type_names[rt_id] = rt_name
+                if rt.get("subPropertyId") == subproperty_id:
+                    subproperty_room_types[rt_name.casefold()] = (rt_id, rt_name)
+
+        sector_id = _find_sector_id(prop_payload.get("sectors"))
 
         return BookingContext(
             host=host,
@@ -163,6 +181,8 @@ class ScidooClient:
             adult_guest_type_id=adult_guest_type_id,
             room_names=room_names,
             room_type_names=room_type_names,
+            subproperty_room_types=subproperty_room_types,
+            sector_id=sector_id,
         )
 
     def search_period(
@@ -173,7 +193,7 @@ class ScidooClient:
         categories_filter: tuple[str, ...] = (),
     ) -> list[CategoryAvailability]:
         """Query availability for a single check-in/check-out period."""
-        params = {
+        params: dict[str, Any] = {
             "checkin": period.checkin,
             "checkout": period.checkout,
             "propertySelectId": ctx.subproperty_id,
@@ -182,6 +202,8 @@ class ScidooClient:
             "guestTypes[0][qty]": adults,
             "shop-id": ctx.shop_id,
         }
+        if ctx.sector_id is not None:
+            params["sectorId"] = ctx.sector_id
         headers = {
             "shop-id": ctx.shop_id,
             "origin": f"https://{ctx.host}",
@@ -194,6 +216,7 @@ class ScidooClient:
             period=period,
             room_names=ctx.room_names,
             room_type_names=ctx.room_type_names,
+            subproperty_room_types=ctx.subproperty_room_types or None,
             categories_filter=categories_filter,
         )
 
@@ -223,23 +246,50 @@ def _find_adult_guest_type_id(guest_types: Any) -> int:
     raise ScidooClientError("Tipo ospite adulto principale non trovato in /be/property.")
 
 
+def _find_sector_id(sectors: Any) -> int | None:
+    if not isinstance(sectors, list):
+        return None
+    for sector in sectors:
+        if isinstance(sector, dict) and sector.get("checkSearch") and sector.get("stay") and sector.get("id") is not None:
+            return int(sector["id"])
+    return None
+
+
 def parse_search_results(
     payload: Any,
     period: PeriodConfig,
     room_names: dict[int, str] | None = None,
     room_type_names: dict[int, str] | None = None,
+    subproperty_room_types: dict[str, tuple[int, str]] | None = None,
     categories_filter: tuple[str, ...] = (),
 ) -> list[CategoryAvailability]:
-    """Parse the /be/search JSON array into CategoryAvailability entries."""
+    """Parse the /be/search JSON array into CategoryAvailability entries.
+
+    Scidoo may omit sold-out categories from /be/search (returning [] when all
+    categories are full). When subproperty_room_types is provided, configured or
+    known categories omitted from /be/search are emitted as unavailable.
+    """
     if not isinstance(payload, list):
         raise ScidooClientError(f"Risposta /be/search inattesa (attesa lista JSON, ricevuto {type(payload).__name__}).")
 
-    normalized_filter = {name.strip().casefold() for name in categories_filter if name.strip()}
     room_names = room_names or {}
     room_type_names = room_type_names or {}
-    results: list[CategoryAvailability] = []
-    matched_filter_names: set[str] = set()
-    seen_category_names: list[str] = []
+
+    if subproperty_room_types is not None and categories_filter:
+        missing = sorted(
+            name.strip().casefold()
+            for name in categories_filter
+            if name.strip() and name.strip().casefold() not in subproperty_room_types
+        )
+        if missing:
+            available_names = sorted(display for _, display in subproperty_room_types.values())
+            raise ScidooClientError(
+                f"Categorie configurate non trovate in /be/property: {missing}. "
+                f"Categorie disponibili: {available_names}"
+            )
+
+    parsed_by_key: dict[str, CategoryAvailability] = {}
+    parsed_order: list[str] = []
 
     for item in payload:
         if not isinstance(item, dict):
@@ -250,12 +300,6 @@ def parse_search_results(
         ).strip()
         if not category_name:
             continue
-        seen_category_names.append(category_name)
-
-        if normalized_filter:
-            if category_name.casefold() not in normalized_filter:
-                continue
-            matched_filter_names.add(category_name.casefold())
 
         rooms_available = int(item.get("roomsAvailable") or 0)
         # Available items omit 'isAvailable'; unavailable items include 'isAvailable: false'.
@@ -285,25 +329,77 @@ def parse_search_results(
             if prices:
                 min_price = min(prices)
 
-        results.append(
-            CategoryAvailability(
-                period=period,
-                room_type_id=int(item.get("roomTypeId") or 0),
-                category_name=category_name,
-                available=is_available,
-                rooms_available=rooms_available,
-                pitch_numbers=pitch_numbers,
-                min_price=min_price,
-                currency=currency,
-                unavailable_reason=item.get("unavailableReason"),
+        key = category_name.casefold()
+        parsed_by_key[key] = CategoryAvailability(
+            period=period,
+            room_type_id=room_type_id,
+            category_name=category_name,
+            available=is_available,
+            rooms_available=rooms_available,
+            pitch_numbers=pitch_numbers,
+            min_price=min_price,
+            currency=currency,
+            unavailable_reason=item.get("unavailableReason"),
+        )
+        parsed_order.append(key)
+
+    if categories_filter:
+        if subproperty_room_types is None:
+            missing = sorted(
+                name.strip().casefold()
+                for name in categories_filter
+                if name.strip() and name.strip().casefold() not in parsed_by_key
             )
-        )
+            if missing:
+                raise ScidooClientError(
+                    f"Categorie configurate non trovate nella risposta /be/search: {missing}. "
+                    f"Categorie presenti: {sorted(v.category_name for v in parsed_by_key.values())}"
+                )
+            return [parsed_by_key[name.strip().casefold()] for name in categories_filter if name.strip()]
 
-    if normalized_filter and len(matched_filter_names) != len(normalized_filter):
-        missing = sorted(normalized_filter - matched_filter_names)
-        raise ScidooClientError(
-            f"Categorie configurate non trovate nella risposta /be/search: {missing}. "
-            f"Categorie presenti: {sorted(seen_category_names)}"
-        )
+        results: list[CategoryAvailability] = []
+        for raw_name in categories_filter:
+            clean_name = raw_name.strip()
+            if not clean_name:
+                continue
+            key = clean_name.casefold()
+            if key in parsed_by_key:
+                results.append(parsed_by_key[key])
+            else:
+                rt_id, rt_name = subproperty_room_types[key]
+                results.append(
+                    CategoryAvailability(
+                        period=period,
+                        room_type_id=rt_id,
+                        category_name=rt_name,
+                        available=False,
+                        rooms_available=0,
+                        pitch_numbers=(),
+                        min_price=None,
+                        currency="EUR",
+                        unavailable_reason="unavailable",
+                    )
+                )
+        return results
 
+    if subproperty_room_types is None:
+        return [parsed_by_key[key] for key in parsed_order]
+
+    # When no category filter is configured, include returned categories plus any omitted ones as unavailable.
+    results = [parsed_by_key[key] for key in parsed_order]
+    for key, (rt_id, rt_name) in subproperty_room_types.items():
+        if key not in parsed_by_key:
+            results.append(
+                CategoryAvailability(
+                    period=period,
+                    room_type_id=rt_id,
+                    category_name=rt_name,
+                    available=False,
+                    rooms_available=0,
+                    pitch_numbers=(),
+                    min_price=None,
+                    currency="EUR",
+                    unavailable_reason="unavailable",
+                )
+            )
     return results

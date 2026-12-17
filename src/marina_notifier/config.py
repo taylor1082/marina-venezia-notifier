@@ -113,6 +113,7 @@ class AppConfig:
     categories: tuple[str, ...]
     periods: tuple[PeriodConfig, ...]
     notifications: NotificationConfig
+    app_version: str = "1.0.2"
 
 
 def _parse_iso_date(raw: Any, field_name: str) -> date:
@@ -236,6 +237,10 @@ def load_config(path: Path) -> AppConfig:
     if not booking_host:
         raise ConfigError("'booking_host' non può essere vuoto.")
 
+    app_version = str(raw.get("app_version", "1.0.2")).strip()
+    if not app_version:
+        raise ConfigError("'app_version' non può essere vuoto.")
+
     subproperty_name = str(raw.get("subproperty_name", "Piazzole")).strip()
     if not subproperty_name:
         raise ConfigError("'subproperty_name' non può essere vuoto.")
@@ -293,4 +298,5 @@ def load_config(path: Path) -> AppConfig:
         categories=categories,
         periods=tuple(periods),
         notifications=notifications,
+        app_version=app_version,
     )

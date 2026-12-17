@@ -222,6 +222,57 @@ class ScidooParserTests(unittest.TestCase):
         self.assertEqual(results[0].category_name, "Piazzola ALMAR")
         self.assertFalse(results[0].available)
 
+    def test_client_sends_app_version_header(self) -> None:
+        from marina_notifier.scidoo_client import ScidooClient
+
+        session = MagicMock()
+        response = MagicMock()
+        response.status_code = 200
+        response.json.return_value = {"shopId": "shop-1"}
+        session.get.return_value = response
+
+        client = ScidooClient(session=session, app_version="1.0.2")
+        client._get_json("dominio", {"host": "booking.marinadivenezia.it"})
+        sent_headers = session.get.call_args.kwargs["headers"]
+        self.assertEqual(sent_headers["x-appversion"], "1.0.2")
+
+    def test_omitted_categories_treated_as_unavailable_when_property_map_known(self) -> None:
+        period = PeriodConfig(name="Agosto", checkin="2027-08-13", checkout="2027-08-21")
+        subproperty_map = {
+            "piazzola adria": (22558, "Piazzola ADRIA"),
+            "piazzola almar": (22560, "Piazzola ALMAR"),
+            "piazzola alba": (22559, "Piazzola ALBA"),
+        }
+        # /be/search only returns ALBA as available and omits ADRIA & ALMAR
+        search_payload = [
+            {
+                "roomTypeId": 22559,
+                "isBookable": True,
+                "roomsAvailable": 1,
+                "roomsIds": [134469],
+                "room_rates": [{"totalPrice": 654.0, "currency": "EUR"}],
+            }
+        ]
+        results = parse_search_results(
+            search_payload,
+            period=period,
+            room_type_names={22558: "Piazzola ADRIA", 22559: "Piazzola ALBA", 22560: "Piazzola ALMAR"},
+            subproperty_room_types=subproperty_map,
+            categories_filter=("Piazzola ALMAR", "Piazzola ADRIA"),
+        )
+        self.assertEqual([(r.category_name, r.available, r.rooms_available) for r in results], [
+            ("Piazzola ALMAR", False, 0),
+            ("Piazzola ADRIA", False, 0),
+        ])
+
+        with self.assertRaises(ScidooClientError):
+            parse_search_results(
+                search_payload,
+                period=period,
+                subproperty_room_types=subproperty_map,
+                categories_filter=("Piazzola INESISTENTE",),
+            )
+
 
 class StateAndRunnerTests(unittest.TestCase):
     def _obs(

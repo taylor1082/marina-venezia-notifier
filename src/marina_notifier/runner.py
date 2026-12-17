@@ -34,7 +34,7 @@ def run_check(
 
     concrete_periods = expand_periods(config.periods)
     state = MonitorState.load(state_path)
-    scidoo = client or ScidooClient()
+    scidoo = client or ScidooClient(app_version=config.app_version)
 
     if not dry_run and notifier is None:
         try:
