@@ -12,7 +12,7 @@ import requests
 from .config import PeriodConfig
 
 SCIDOO_API_BASE = "https://api.scidoo.com/be"
-DEFAULT_APP_VERSION = "1.0.2"
+DEFAULT_APP_VERSION = "1.0.3"
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -71,11 +71,17 @@ class ScidooClient:
         self._app_version = app_version.strip() or DEFAULT_APP_VERSION
         self._search_session_id = str(uuid.uuid4())
 
+    @property
+    def app_version(self) -> str:
+        """Current X-AppVersion value used for Scidoo API requests."""
+        return self._app_version
+
     def _get_json(
         self,
         endpoint: str,
         params: dict[str, Any],
         extra_headers: dict[str, str] | None = None,
+        allow_version_bump: bool = True,
     ) -> Any:
         url = f"{SCIDOO_API_BASE}/{endpoint.lstrip('/')}"
         headers = {
@@ -111,6 +117,10 @@ class ScidooClient:
             if response.status_code != 200:
                 snippet = response.text[:300].strip()
                 if response.status_code == 422 and "client_obsolete" in snippet:
+                    if allow_version_bump:
+                        upgraded = self._try_bump_app_version(endpoint, params, extra_headers)
+                        if upgraded is not None:
+                            return upgraded
                     raise ScidooClientError(
                         f"HTTP 422 su {url} (client_obsolete: aggiorna 'app_version' in config.yaml, "
                         f"valore attuale '{self._app_version}'): {snippet}"
@@ -123,6 +133,28 @@ class ScidooClient:
                 raise ScidooClientError(f"Risposta JSON non valida da {url}") from exc
 
         raise ScidooClientError(f"Richiesta fallita su {url}: {last_exc}")
+
+    def _try_bump_app_version(
+        self,
+        endpoint: str,
+        params: dict[str, Any],
+        extra_headers: dict[str, str] | None,
+    ) -> Any | None:
+        """Probe next semver candidates when Scidoo rejects X-AppVersion with client_obsolete."""
+        original = self._app_version
+        for candidate in next_app_versions(original):
+            self._app_version = candidate
+            try:
+                result = self._get_json(endpoint, params, extra_headers=extra_headers, allow_version_bump=False)
+                print(f"[INFO] Scidoo x-appversion aggiornato automaticamente: {original} -> {candidate}")
+                return result
+            except ScidooClientError as exc:
+                if "client_obsolete" in str(exc):
+                    continue
+                self._app_version = original
+                raise
+        self._app_version = original
+        return None
 
     def resolve_context(self, host: str, subproperty_name: str) -> BookingContext:
         """Resolve shopId, subPropertyId, adult guestTypeId, and pitch number map."""
@@ -219,6 +251,42 @@ class ScidooClient:
             subproperty_room_types=ctx.subproperty_room_types or None,
             categories_filter=categories_filter,
         )
+
+
+def parse_semver(version: str) -> tuple[int, int, int] | None:
+    """Parse a 'major.minor.patch' string into a tuple of ints, or None if non-semver."""
+    parts = version.strip().split(".")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        return None
+    return int(parts[0]), int(parts[1]), int(parts[2])
+
+
+def pick_newer_app_version(v1: str | None, v2: str | None) -> str:
+    """Return the higher semver version among two optional version strings."""
+    candidates = [v.strip() for v in (v1, v2) if v and v.strip()]
+    if not candidates:
+        return DEFAULT_APP_VERSION
+    if len(candidates) == 1:
+        return candidates[0]
+    p1, p2 = parse_semver(candidates[0]), parse_semver(candidates[1])
+    if p1 is not None and p2 is not None:
+        return candidates[0] if p1 >= p2 else candidates[1]
+    return candidates[0]
+
+
+def next_app_versions(current: str) -> list[str]:
+    """Generate likely next semver values after a client_obsolete error."""
+    parsed = parse_semver(current)
+    if parsed is None:
+        return []
+    major, minor, patch = parsed
+    return [
+        f"{major}.{minor}.{patch + step}" for step in range(1, 6)
+    ] + [
+        f"{major}.{minor + 1}.0",
+        f"{major}.{minor + 2}.0",
+        f"{major + 1}.0.0",
+    ]
 
 
 def _find_subproperty_id(subproperties: Any, target_name: str) -> int:

@@ -231,10 +231,29 @@ class ScidooParserTests(unittest.TestCase):
         response.json.return_value = {"shopId": "shop-1"}
         session.get.return_value = response
 
-        client = ScidooClient(session=session, app_version="1.0.2")
+        client = ScidooClient(session=session, app_version="1.0.3")
         client._get_json("dominio", {"host": "booking.marinadivenezia.it"})
         sent_headers = session.get.call_args.kwargs["headers"]
-        self.assertEqual(sent_headers["x-appversion"], "1.0.2")
+        self.assertEqual(sent_headers["x-appversion"], "1.0.3")
+
+    def test_client_auto_bumps_app_version_on_client_obsolete(self) -> None:
+        from marina_notifier.scidoo_client import ScidooClient
+
+        obsolete = MagicMock()
+        obsolete.status_code = 422
+        obsolete.text = '{"error":"client_obsolete"}'
+
+        ok = MagicMock()
+        ok.status_code = 200
+        ok.json.return_value = {"shopId": "shop-1"}
+
+        session = MagicMock()
+        session.get.side_effect = [obsolete, ok]
+
+        client = ScidooClient(session=session, app_version="1.0.2")
+        result = client._get_json("dominio", {"host": "booking.marinadivenezia.it"})
+        self.assertEqual(result, {"shopId": "shop-1"})
+        self.assertEqual(client.app_version, "1.0.3")
 
     def test_omitted_categories_treated_as_unavailable_when_property_map_known(self) -> None:
         period = PeriodConfig(name="Agosto", checkin="2027-08-13", checkout="2027-08-21")

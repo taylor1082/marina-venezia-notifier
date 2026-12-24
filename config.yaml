@@ -2,7 +2,7 @@
 # Puoi modificare questo file direttamente da GitHub (icona matita) senza toccare il codice.
 
 booking_host: "booking.marinadivenezia.it"
-app_version: "1.0.2"
+app_version: "1.0.3"
 subproperty_name: "Piazzole"
 adults: 2
 

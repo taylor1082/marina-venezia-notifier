@@ -41,6 +41,7 @@ class MonitorState:
     consecutive_errors: int = 0
     error_alert_sent: bool = False
     last_error: str | None = None
+    app_version: str | None = None
 
     @classmethod
     def load(cls, path: Path) -> MonitorState:
@@ -72,6 +73,7 @@ class MonitorState:
             consecutive_errors=int(raw.get("consecutive_errors") or 0),
             error_alert_sent=bool(raw.get("error_alert_sent", False)),
             last_error=str(raw["last_error"]) if raw.get("last_error") is not None else None,
+            app_version=str(raw["app_version"]).strip() if raw.get("app_version") else None,
         )
 
     def save(self, path: Path) -> None:
@@ -90,6 +92,7 @@ class MonitorState:
             "consecutive_errors": self.consecutive_errors,
             "error_alert_sent": self.error_alert_sent,
             "last_error": self.last_error,
+            "app_version": self.app_version,
         }
         tmp_path = path.with_suffix(".tmp")
         tmp_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

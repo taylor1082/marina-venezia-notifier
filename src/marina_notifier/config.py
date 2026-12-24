@@ -113,7 +113,7 @@ class AppConfig:
     categories: tuple[str, ...]
     periods: tuple[PeriodConfig, ...]
     notifications: NotificationConfig
-    app_version: str = "1.0.2"
+    app_version: str = "1.0.3"
 
 
 def _parse_iso_date(raw: Any, field_name: str) -> date:
@@ -237,7 +237,7 @@ def load_config(path: Path) -> AppConfig:
     if not booking_host:
         raise ConfigError("'booking_host' non può essere vuoto.")
 
-    app_version = str(raw.get("app_version", "1.0.2")).strip()
+    app_version = str(raw.get("app_version", "1.0.3")).strip()
     if not app_version:
         raise ConfigError("'app_version' non può essere vuoto.")
 

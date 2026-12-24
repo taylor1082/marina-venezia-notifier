@@ -7,7 +7,12 @@ from pathlib import Path
 import sys
 
 from .config import ConfigError, expand_periods, load_config
-from .scidoo_client import CategoryAvailability, ScidooClient, ScidooClientError
+from .scidoo_client import (
+    CategoryAvailability,
+    ScidooClient,
+    ScidooClientError,
+    pick_newer_app_version,
+)
 from .state import MonitorState, evaluate_transitions
 from .telegram import (
     TelegramError,
@@ -34,7 +39,8 @@ def run_check(
 
     concrete_periods = expand_periods(config.periods)
     state = MonitorState.load(state_path)
-    scidoo = client or ScidooClient(app_version=config.app_version)
+    effective_app_version = pick_newer_app_version(config.app_version, state.app_version)
+    scidoo = client or ScidooClient(app_version=effective_app_version)
 
     if not dry_run and notifier is None:
         try:
@@ -87,6 +93,8 @@ def run_check(
     state.consecutive_errors = 0
     state.error_alert_sent = False
     state.last_error = None
+    if hasattr(scidoo, "app_version") and isinstance(scidoo.app_version, str):
+        state.app_version = scidoo.app_version
 
     events = evaluate_transitions(
         state=state,
