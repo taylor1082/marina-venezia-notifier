@@ -235,6 +235,7 @@ class ScidooParserTests(unittest.TestCase):
         client._get_json("dominio", {"host": "booking.marinadivenezia.it"})
         sent_headers = session.get.call_args.kwargs["headers"]
         self.assertEqual(sent_headers["x-appversion"], "1.0.3")
+        self.assertNotIn("user-agent", sent_headers)
 
     def test_client_auto_bumps_app_version_on_client_obsolete(self) -> None:
         from marina_notifier.scidoo_client import ScidooClient

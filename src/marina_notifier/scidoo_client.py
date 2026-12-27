@@ -13,10 +13,6 @@ from .config import PeriodConfig
 
 SCIDOO_API_BASE = "https://api.scidoo.com/be"
 DEFAULT_APP_VERSION = "1.0.3"
-DEFAULT_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-)
 
 
 class ScidooClientError(RuntimeError):
@@ -87,7 +83,6 @@ class ScidooClient:
         headers = {
             "accept": "application/json, text/plain, */*",
             "language": "it",
-            "user-agent": DEFAULT_USER_AGENT,
             "x-appversion": self._app_version,
         }
         if extra_headers:
