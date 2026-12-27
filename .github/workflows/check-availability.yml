@@ -1,6 +1,9 @@
 name: Check Marina di Venezia Availability
 
 on:
+  push:
+    branches:
+      - main
   schedule:
     # Ogni 10 minuti H24 (su repository pubblico i minuti GitHub Actions sono illimitati)
     - cron: "*/10 * * * *"
